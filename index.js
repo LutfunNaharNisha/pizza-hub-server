@@ -323,6 +323,24 @@ app.delete("/orders/:id", async (req, res) => {
 		});
 	}
 });
+
+// ? Single Order
+app.get("/orders/:id", async (req, res) => {
+	try {
+		const id = req.params.id;
+
+		const order = await ordersCollection.findOne({
+			_id: new ObjectId(id),
+		});
+
+		res.status(200).send(order);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to fetch order",
+			error: err.message,
+		});
+	}
+});
 // *** Routes Start Here
 
 // ---------------- Vercel Export ----------------
