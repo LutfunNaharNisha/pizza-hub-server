@@ -109,6 +109,13 @@ const verifyAdmin = async (req, res, next) => {
 	}
 };
 
+// *** Routes Start Here
+// Sample One
+app.get("/", (req, res) => {
+	res.send("Hello World from PizzaHub..");
+});
+// *** Routes Start Here
+
 // ---------------- Vercel Export ----------------
 // To run in the local machine. Vercel will ignore this block of code
 if (process.env.NODE_ENV !== "production") {
