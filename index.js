@@ -341,6 +341,26 @@ app.get("/orders/:id", async (req, res) => {
 		});
 	}
 });
+
+// ? Status Update
+app.patch("/orders/:id/status", async (req, res) => {
+	try {
+		const id = req.params.id;
+		const { status } = req.body;
+
+		const result = await ordersCollection.updateOne(
+			{ _id: new ObjectId(id) },
+			{ $set: { status } },
+		);
+
+		res.status(200).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to update order status",
+			error: err.message,
+		});
+	}
+});
 // *** Routes Start Here
 
 // ---------------- Vercel Export ----------------
