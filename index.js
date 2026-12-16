@@ -361,6 +361,63 @@ app.patch("/orders/:id/status", async (req, res) => {
 		});
 	}
 });
+
+// * Transactions Routes
+// ? GET
+app.get("/transactions", async (req, res) => {
+	try {
+		const transactions = await transactionsCollection
+			.find()
+			.sort({ createdAt: -1 })
+			.toArray();
+
+		res.status(200).send(transactions);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to fetch transactions",
+			error: err.message,
+		});
+	}
+});
+
+// ? POST
+app.post("/transactions", async (req, res) => {
+	try {
+		const transaction = {
+			...req.body,
+			vendorId: new ObjectId(req.body.vendorId),
+			amount: Number(req.body.amount),
+			createdAt: new Date(),
+		};
+
+		const result = await transactionsCollection.insertOne(transaction);
+
+		res.status(201).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to create transaction",
+			error: err.message,
+		});
+	}
+});
+
+// ? Single Transaction
+app.get("/transactions/:id", async (req, res) => {
+	try {
+		const id = req.params.id;
+
+		const transaction = await transactionsCollection.findOne({
+			_id: new ObjectId(id),
+		});
+
+		res.status(200).send(transaction);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to fetch transaction",
+			error: err.message,
+		});
+	}
+});
 // *** Routes Start Here
 
 // ---------------- Vercel Export ----------------
