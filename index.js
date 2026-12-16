@@ -238,7 +238,7 @@ app.get("/menu-items/:id", async (req, res) => {
 });
 
 // * Orders Routes
-// ? POST
+// ? GET
 app.get("/orders", async (req, res) => {
 	try {
 		const orders = await ordersCollection
@@ -250,6 +250,29 @@ app.get("/orders", async (req, res) => {
 	} catch (err) {
 		res.status(500).send({
 			message: "Failed to fetch orders",
+			error: err.message,
+		});
+	}
+});
+
+// ? POST
+app.post("/orders", async (req, res) => {
+	try {
+		const order = {
+			...req.body,
+			itemId: new ObjectId(req.body.itemId),
+			vendorId: new ObjectId(req.body.vendorId),
+			customerId: new ObjectId(req.body.customerId),
+			status: "pending",
+			createdAt: new Date(),
+		};
+
+		const result = await ordersCollection.insertOne(order);
+
+		res.status(201).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to create order",
 			error: err.message,
 		});
 	}
