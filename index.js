@@ -238,7 +238,22 @@ app.get("/menu-items/:id", async (req, res) => {
 });
 
 // * Orders Routes
+// ? POST
+app.get("/orders", async (req, res) => {
+	try {
+		const orders = await ordersCollection
+			.find()
+			.sort({ createdAt: -1 })
+			.toArray();
 
+		res.status(200).send(orders);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to fetch orders",
+			error: err.message,
+		});
+	}
+});
 // *** Routes Start Here
 
 // ---------------- Vercel Export ----------------
