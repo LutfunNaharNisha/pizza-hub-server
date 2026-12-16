@@ -114,6 +114,131 @@ const verifyAdmin = async (req, res, next) => {
 app.get("/", (req, res) => {
 	res.send("Hello World from PizzaHub..");
 });
+
+//* Menu Items Routes
+// ? GET
+app.get("/menu-items", async (req, res) => {
+	try {
+		const menuItems = await menuItemsCollection.find().toArray();
+
+		res.send(menuItems);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to fetch menu items",
+			error: err.message,
+		});
+	}
+});
+
+// ? POST
+app.post("/menu-items", async (req, res) => {
+	try {
+		const menuItem = {
+			...req.body,
+			vendorId: new ObjectId(req.body.vendorId),
+			price: Number(req.body.price),
+			status: "pending",
+			createdAt: new Date(),
+		};
+
+		const result = await menuItemsCollection.insertOne(menuItem);
+
+		res.status(201).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to create menu item",
+			error: err.message,
+		});
+	}
+});
+
+// ? Update Status of Menu Item
+app.patch("/menu-items/:id/status", async (req, res) => {
+	try {
+		const id = req.params.id;
+		const { status } = req.body;
+
+		const result = await menuItemsCollection.updateOne(
+			{ _id: new ObjectId(id) },
+			{ $set: { status } },
+		);
+
+		res.status(200).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to update menu item status",
+			error: err.message,
+		});
+	}
+});
+
+// ? PATCH
+app.patch("/menu-items/:id", async (req, res) => {
+	try {
+		const id = req.params.id;
+
+		const updatedMenuItem = { ...req.body };
+
+		delete updatedMenuItem._id;
+		delete updatedMenuItem.vendorId;
+		delete updatedMenuItem.createdAt;
+
+		if (updatedMenuItem.price !== undefined) {
+			updatedMenuItem.price = Number(updatedMenuItem.price);
+		}
+
+		const result = await menuItemsCollection.updateOne(
+			{ _id: new ObjectId(id) },
+			{ $set: updatedMenuItem },
+		);
+
+		res.status(200).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to update menu item",
+			error: err.message,
+		});
+	}
+});
+
+// ? DELETE
+app.delete("/menu-items/:id", async (req, res) => {
+	try {
+		const id = req.params.id;
+
+		const result = await menuItemsCollection.deleteOne({
+			_id: new ObjectId(id),
+		});
+
+		res.status(200).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to delete menu item",
+			error: err.message,
+		});
+	}
+});
+
+// ? Single Menu Items
+app.get("/menu-items/:id", async (req, res) => {
+	try {
+		const id = req.params.id;
+
+		const menuItem = await menuItemsCollection.findOne({
+			_id: new ObjectId(id),
+		});
+
+		res.status(200).send(menuItem);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to fetch menu item",
+			error: err.message,
+		});
+	}
+});
+
+// * Orders Routes
+
 // *** Routes Start Here
 
 // ---------------- Vercel Export ----------------
