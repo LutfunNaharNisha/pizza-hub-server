@@ -277,6 +277,34 @@ app.post("/orders", async (req, res) => {
 		});
 	}
 });
+
+// ? Update
+app.patch("/orders/:id", async (req, res) => {
+	try {
+		const id = req.params.id;
+
+		const updatedOrder = { ...req.body };
+
+		delete updatedOrder._id;
+		delete updatedOrder.itemId;
+		delete updatedOrder.vendorId;
+		delete updatedOrder.customerId;
+		delete updatedOrder.createdAt;
+		delete updatedOrder.status;
+
+		const result = await ordersCollection.updateOne(
+			{ _id: new ObjectId(id) },
+			{ $set: updatedOrder },
+		);
+
+		res.status(200).send(result);
+	} catch (err) {
+		res.status(500).send({
+			message: "Failed to update order",
+			error: err.message,
+		});
+	}
+});
 // *** Routes Start Here
 
 // ---------------- Vercel Export ----------------
