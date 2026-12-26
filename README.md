@@ -105,6 +105,18 @@ npm run make-admin -- you@example.com     # promote a registered user to Admin
 6 orders across all statuses, and 1 Premium transaction. Admins cannot be
 created via public sign-up; seeding or `make-admin` is the intended path.
 
+### Demo Login Credentials
+
+| Role | Email | Password | Notes |
+|---|---|---|---|
+| Admin | `admin@pizzahub.com` | `PizzaHub123` | Full Admin Dashboard |
+| Vendor (Free) | `vendor@pizzahub.com` | `PizzaHub123` | Tony's Slice House (Riverside) |
+| Vendor (Premium) | `premium.vendor@pizzahub.com` | `PizzaHub123` | Bella Forno (Downtown) — Premium badge, featured items |
+| Customer | `customer@pizzahub.com` | `PizzaHub123` | Carol Customer |
+| Customer | `customer2@pizzahub.com` | `PizzaHub123` | Dan Diner |
+
+> Demo accounts only — created by `npm run seed` above.
+
 ### Stripe webhook locally
 
 ```bash
