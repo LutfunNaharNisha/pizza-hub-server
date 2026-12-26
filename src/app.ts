@@ -7,6 +7,17 @@ import Stripe from "stripe";
 
 dotenv.config();
 
+// Serverless safety net: a stray driver/DNS async error (observed with
+// mongodb+srv inside Lambda-style sandboxes) must not kill the whole
+// function process mid-request. Log it; per-request timeouts below then
+// still produce a JSON response.
+process.on("unhandledRejection", (reason) => {
+	console.error("[unhandledRejection]", reason);
+});
+process.on("uncaughtException", (err) => {
+	console.error("[uncaughtException]", err);
+});
+
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
@@ -41,12 +52,25 @@ function getClient(): Promise<MongoClient> {
 		// Fail fast (5s) instead of hanging past Vercel's function timeout,
 // which would surface as FUNCTION_INVOCATION_FAILED instead of JSON.
 		const client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
-		clientPromise = client.connect();
+		clientPromise = client.connect().catch((e) => {
+			clientPromise = null; // allow retry on the next warm invocation
+			throw e;
+		});
 	}
 	return clientPromise;
 }
 async function db(): Promise<Db> {
-	const client = await getClient();
+	// Hard cap: if connect() stalls (blocked egress, SRV/DNS issues in the
+	// sandbox), fail as a normal rejection instead of hanging the request.
+	const client = await Promise.race([
+		getClient(),
+		new Promise<never>((_, reject) =>
+			setTimeout(
+				() => reject(new Error("Database connection timed out after 5s")),
+				5000,
+			),
+		),
+	]);
 	return client.db(process.env.DB_NAME || undefined);
 }
 
@@ -464,7 +488,7 @@ async function downgradeBySubscriptionId(subscriptionId: string) {
 /* ------------------------------------------------------------------ */
 /* Health / root                                                       */
 /* ------------------------------------------------------------------ */
-const BUILD_VERSION = "2.2.0";
+const BUILD_VERSION = "2.2.1";
 const envPresence = () => ({
 	mongoUriSet: Boolean(process.env.MONGODB_URI),
 	jwtSecretSet: Boolean(process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET),
