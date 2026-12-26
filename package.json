@@ -2,6 +2,7 @@
 	"name": "pizza-hub-server",
 	"version": "1.0.0",
 	"private": true,
+	"type": "module",
 	"description": "PizzaHub Express backend (single app.ts) — Vercel serverless ready",
 	"scripts": {
 		"dev": "tsx watch src/app.ts",
