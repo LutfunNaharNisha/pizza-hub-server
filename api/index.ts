@@ -1,5 +1,5 @@
-import app from "../src/app";
+import app from "../src/app.js";
 
-// Vercel serverless entrypoint. vercel.json rewrites every path here,
-// so /api/* routes (and /) reach the Express app without 404s.
+// Vercel serverless entrypoint for "/". The .js extension is required
+// for NodeNext/ESM resolution in Vercel's per-entry transpilation.
 export default app;

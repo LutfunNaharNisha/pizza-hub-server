@@ -1,10 +1,6 @@
-import app from "../src/app";
+import app from "../src/app.js";
 
-// TEMPORARY diag: import the app but do not delegate to it.
-export default function handler(req: any, res: any) {
-	res.status(200).json({
-		stub: true,
-		hasApp: typeof app === "function",
-		url: req.url,
-	});
-}
+// Catch-all for /api/* (filesystem routing — no rewrite needed).
+// NOTE: the ".js" extension is required for NodeNext/ESM resolution
+// when Vercel transpiles this entry separately from api/index.ts.
+export default app;
