@@ -488,7 +488,7 @@ async function downgradeBySubscriptionId(subscriptionId: string) {
 /* ------------------------------------------------------------------ */
 /* Health / root                                                       */
 /* ------------------------------------------------------------------ */
-const BUILD_VERSION = "2.2.8-diag";
+const BUILD_VERSION = "2.3.0";
 const envPresence = () => ({
 	mongoUriSet: Boolean(process.env.MONGODB_URI),
 	jwtSecretSet: Boolean(process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET),
@@ -504,68 +504,6 @@ app.get("/", (_req, res) =>
 		env: envPresence(),
 	}),
 );
-// TEMPORARY diagnostics: each endpoint performs exactly ONE step and
-// responds, so the first one that dies pinpoints the crash. Remove after.
-const diagOpts = { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 };
-app.get("/diag0", (_req, res) => {
-	res.json({ ok: true, pure: true });
-});
-app.get("/diag00", (_req, res) => {
-	res.json({ ok: true, envSet: Boolean(process.env.MONGODB_URI) });
-});
-app.get("/diag1", (_req, res) => {
-	res.json({ step: "diag1-no-prefix", url: _req.url, originalUrl: _req.originalUrl });
-});
-app.get("/api", (_req, res) => {
-	res.json({ step: "api-bare", url: _req.url, originalUrl: _req.originalUrl });
-});
-app.get("/api/diag1", (_req, res) => {
-	const uri = process.env.MONGODB_URI || "";
-	res.json({
-		step: 1,
-		scheme: uri.startsWith("mongodb+srv") ? "srv" : uri.startsWith("mongodb") ? "standard" : "other",
-		len: uri.length,
-		dbName: process.env.DB_NAME || null,
-	});
-});
-app.get("/api/diag2", (_req, res) => {
-	try {
-		const client = new MongoClient(process.env.MONGODB_URI || "", diagOpts);
-		res.json({ step: 2, constructed: true, hasDb: Boolean(client) });
-	} catch (e: any) {
-		res.status(503).json({ step: 2, constructed: false, error: e.message });
-	}
-});
-app.get("/api/diag3", async (_req, res) => {
-	const client = new MongoClient(process.env.MONGODB_URI || "", diagOpts);
-	try {
-		await Promise.race([
-			client.connect(),
-			new Promise((_, reject) => setTimeout(() => reject(new Error("connect timed out 6s")), 6000)),
-		]);
-		res.json({ step: 3, connected: true });
-	} catch (e: any) {
-		res.status(503).json({ step: 3, connected: false, error: e.message });
-	} finally {
-		await client.close().catch(() => {});
-	}
-});
-app.get("/api/diag4", async (_req, res) => {
-	const client = new MongoClient(process.env.MONGODB_URI || "", diagOpts);
-	try {
-		await client.connect();
-		const n = await client
-			.db(process.env.DB_NAME || undefined)
-			.collection("menuItems")
-			.countDocuments();
-		res.json({ step: 4, count: n });
-	} catch (e: any) {
-		res.status(503).json({ step: 4, error: e.message });
-	} finally {
-		await client.close().catch(() => {});
-	}
-});
-
 app.get("/api/health", async (_req, res) => {
 	try {
 		// Hard 4s cap: always answer JSON well inside the function timeout,
