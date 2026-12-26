@@ -488,7 +488,7 @@ async function downgradeBySubscriptionId(subscriptionId: string) {
 /* ------------------------------------------------------------------ */
 /* Health / root                                                       */
 /* ------------------------------------------------------------------ */
-const BUILD_VERSION = "2.2.7-diag";
+const BUILD_VERSION = "2.2.8-diag";
 const envPresence = () => ({
 	mongoUriSet: Boolean(process.env.MONGODB_URI),
 	jwtSecretSet: Boolean(process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET),
