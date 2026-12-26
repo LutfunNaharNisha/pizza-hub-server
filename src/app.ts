@@ -213,15 +213,120 @@ async function serializeOrder(doc: AnyDoc): Promise<AnyDoc> {
 
 /* ------------------------------------------------------------------ */
 /* App                                                                 */
+/* ------------------------------------------------------------------ */
 const app = express();
+app.set("trust proxy", 1);
 
+const allowedVerce = /\.vercel\.app$/;
+app.use(
+  cors({
+    credentials: true,
+    origin(origin, cb) {
+      if (!origin) return cb(null, true);
+      const ok =
+        origin === CLIENT_URL ||
+        origin.startsWith("http://localhost:") ||
+        origin.startsWith("http://127.0.0.1:") ||
+        allowedVerce.test(new URL(origin).hostname);
+      cb(ok ? null : new Error("CORS: origin not allowed"), ok);
+    },
+  })
+);
+
+/* Stripe webhook MUST receive the raw body — register before express.json() */
+app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), async (req: AuthRequest, res: Response) => {
+  const stripe = getStripe();
+  const sig = req.headers["stripe-signature"] as string | undefined;
+  if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET || !sig) {
+    return res.status(400).json({ success: false, message: "Stripe webhook is not configured" });
+  }
+  let event: Stripe.Event;
+  try {
+    event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_WEBHOOK_SECRET);
+  } catch {
+    return res.status(400).json({ success: false, message: "Invalid webhook signature" });
+  }
+  try {
+    if (event.type === "checkout.session.completed") {
+      const s = event.data.object as Stripe.Checkout.Session;
+      const vendorId = s.metadata?.vendorId || s.client_reference_id || "";
+      if (vendorId && (s.payment_status === "paid" || s.status === "complete")) {
+        await activatePremium(vendorId, s.id, s.subscription ? String(s.subscription) : undefined, Number(s.amount_total || PRICE_USD), String(s.currency || "usd").toUpperCase());
+      }
+    } else if (event.type === "customer.subscription.deleted") {
+      const sub = event.data.object as Stripe.Subscription;
+      await downgradeBySubscriptionId(String(sub.id));
+    } else if (event.type === "customer.subscription.updated") {
+      const sub = event.data.object as Stripe.Subscription;
+      if (sub.status === "canceled" || sub.status === "unpaid" || sub.status === "incomplete_expired") {
+        await downgradeBySubscriptionId(String(sub.id));
+      }
+    }
+  } catch (e) {
+    console.error("[webhook]", e);
+  }
+  res.json({ received: true });
+});
+
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true }));
+
+/* ------------------------------------------------------------------ */
+/* Stripe helpers                                                      */
+/* ------------------------------------------------------------------ */
+function getStripe(): Stripe | null {
+  return process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+}
+
+async function activatePremium(vendorId: string, stripeSessionId: string, stripeSubscriptionId?: string, amount = PRICE_USD, currency = "USD") {
+  const d = await db();
+  const expires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const user = await findUserById(vendorId);
+  if (!user) return;
+  await d.collection("users").updateOne(
+    { _id: user._id },
+    { $set: { subscriptionPlan: "premium", subscriptionExpiresAt: expires, updatedAt: new Date() } }
+  );
+  const txAt = new Date();
+  const existing = await d.collection("transactions").findOne({ stripeSessionId });
+  const tx: AnyDoc = {
+    vendorId: String(user._id),
+    plan: "premium",
+    amount: amount / 100,
+    currency,
+    stripeSessionId,
+    stripeSubscriptionId: stripeSubscriptionId || null,
+    status: "completed",
+    updatedAt: txAt,
+  };
+  if (existing) {
+    await d.collection("transactions").updateOne({ _id: existing._id }, { $set: tx });
+  } else {
+    await d.collection("transactions").insertOne({ ...tx, createdAt: txAt });
+  }
+}
+
+async function downgradeBySubscriptionId(subscriptionId: string) {
+  const d = await db();
+  const tx = await d.collection("transactions").findOne({ stripeSubscriptionId: subscriptionId });
+  const vendorId = tx?.vendorId;
+  if (!vendorId) return;
+  const user = await findUserById(String(vendorId));
+  if (user) {
+    await d.collection("users").updateOne({ _id: user._id }, { $set: { subscriptionPlan: "free", subscriptionExpiresAt: null, updatedAt: new Date() } });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Health / root                                                       */
+/* ------------------------------------------------------------------ */
 app.get("/", (_req, res) => res.json({ success: true, message: "PizzaHub API is running" }));
 app.get("/api/health", async (_req, res) => {
   try {
     await db();
     res.json({ success: true, message: "PizzaHub API is healthy", db: "connected" });
-  } catch (e) {
-    res.status(503).json({ success: false, message: "Database unavailable" });
+  } catch (e: any) {
+    res.status(503).json({ success: false, message: `Database unavailable: ${e.message}` });
   }
 });
 
