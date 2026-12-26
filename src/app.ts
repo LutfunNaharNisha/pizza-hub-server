@@ -38,7 +38,9 @@ function getClient(): Promise<MongoClient> {
 	if (!clientPromise) {
 		const uri = process.env.MONGODB_URI;
 		if (!uri) return Promise.reject(new Error("MONGODB_URI is not set"));
-		const client = new MongoClient(uri, { maxPoolSize: 10 });
+		// Fail fast (5s) instead of hanging past Vercel's function timeout,
+// which would surface as FUNCTION_INVOCATION_FAILED instead of JSON.
+		const client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
 		clientPromise = client.connect();
 	}
 	return clientPromise;
@@ -569,11 +571,11 @@ app.get(
 );
 
 app.get("/api/menu-items/:id", async (req: AuthRequest, res) => {
-	if (!isId(req.params.id)) return invalid(res, "Invalid menu item id", 404);
+	if (!isId(String(req.params.id))) return invalid(res, "Invalid menu item id", 404);
 	const d = await db();
 	const doc = await d
 		.collection("menuItems")
-		.findOne({ _id: oid(req.params.id) });
+		.findOne({ _id: oid(String(req.params.id)) });
 	if (!doc) return invalid(res, "Menu item not found", 404);
 	const isPublic = doc.status === "approved" && doc.isActive !== false;
 	if (!isPublic) {
@@ -670,12 +672,12 @@ app.put(
 	"/api/menu-items/:id",
 	authMiddleware,
 	async (req: AuthRequest, res) => {
-		if (!isId(req.params.id))
+		if (!isId(String(req.params.id)))
 			return invalid(res, "Invalid menu item id", 404);
 		const d = await db();
 		const doc = await d
 			.collection("menuItems")
-			.findOne({ _id: oid(req.params.id) });
+			.findOne({ _id: oid(String(req.params.id)) });
 		if (!doc) return invalid(res, "Menu item not found", 404);
 		const isAdmin = req.user!.role === "admin";
 		if (!isAdmin && String(doc.vendorId) !== String(req.user!._id))
@@ -723,12 +725,12 @@ app.patch(
 	authMiddleware,
 	async (req: AuthRequest, res) => {
 		// Vendor availability toggle (isActive) or admin moderation (status)
-		if (!isId(req.params.id))
+		if (!isId(String(req.params.id)))
 			return invalid(res, "Invalid menu item id", 404);
 		const d = await db();
 		const doc = await d
 			.collection("menuItems")
-			.findOne({ _id: oid(req.params.id) });
+			.findOne({ _id: oid(String(req.params.id)) });
 		if (!doc) return invalid(res, "Menu item not found", 404);
 		const isAdmin = req.user!.role === "admin";
 		if (!isAdmin && String(doc.vendorId) !== String(req.user!._id))
@@ -758,12 +760,12 @@ app.delete(
 	"/api/menu-items/:id",
 	authMiddleware,
 	async (req: AuthRequest, res) => {
-		if (!isId(req.params.id))
+		if (!isId(String(req.params.id)))
 			return invalid(res, "Invalid menu item id", 404);
 		const d = await db();
 		const doc = await d
 			.collection("menuItems")
-			.findOne({ _id: oid(req.params.id) });
+			.findOne({ _id: oid(String(req.params.id)) });
 		if (!doc) return invalid(res, "Menu item not found", 404);
 		if (
 			req.user!.role !== "admin" &&
@@ -835,7 +837,7 @@ app.patch(
 	authMiddleware,
 	requireRole("admin"),
 	async (req: AuthRequest, res) => {
-		const user = await findUserById(req.params.id);
+		const user = await findUserById(String(req.params.id));
 		if (!user) return invalid(res, "User not found", 404);
 		if (String(user._id) === String(req.user!._id))
 			return invalid(res, "You cannot block yourself", 400);
@@ -946,14 +948,14 @@ async function loadOrderFor(
 	req: AuthRequest,
 	res: Response,
 ): Promise<AnyDoc | null> {
-	if (!isId(req.params.id)) {
+	if (!isId(String(req.params.id))) {
 		invalid(res, "Invalid order id", 404);
 		return null;
 	}
 	const d = await db();
 	const doc = await d
 		.collection("orders")
-		.findOne({ _id: oid(req.params.id) });
+		.findOne({ _id: oid(String(req.params.id)) });
 	if (!doc) {
 		invalid(res, "Order not found", 404);
 		return null;
@@ -1357,7 +1359,11 @@ app.get(
 app.use("/api", (_req, res) => invalid(res, "API route not found", 404));
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 	console.error("[api error]", err);
-	res.status(err.status || 500).json({
+	// Express 5 forwards rejected async handlers here. Missing DB config is a
+	// deployment problem, not a crash — surface it as a clear JSON 503.
+	const isDbConfigError =
+		typeof err?.message === "string" && err.message.includes("MONGODB_URI");
+	res.status(isDbConfigError ? 503 : err.status || 500).json({
 		success: false,
 		message: err.message || "Internal server error",
 	});
