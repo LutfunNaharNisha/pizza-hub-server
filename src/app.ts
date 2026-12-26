@@ -768,6 +768,69 @@ app.get("/api/stats/admin", authMiddleware, requireRole("admin"), async (_req, r
 });
 
 /* ------------------------------------------------------------------ */
+/* Stripe — Premium subscription checkout                              */
+/* ------------------------------------------------------------------ */
+app.post("/api/stripe/create-checkout-session", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const stripe = getStripe();
+  if (!stripe) return invalid(res, "Stripe is not configured on the server (set STRIPE_SECRET_KEY)", 503);
+  if (effectivePlan(req.user!) === "premium") return invalid(res, "You already have an active Premium subscription", 400);
+  const vendorId = String(req.user!._id); // Always from the verified token, never the body.
+  const priceId = process.env.STRIPE_PRICE_ID;
+  let session: Stripe.Checkout.Session;
+  try {
+    session = await stripe.checkout.sessions.create({
+    mode: "subscription",
+    payment_method_types: ["card"],
+    client_reference_id: vendorId,
+    metadata: { vendorId, plan: "premium" },
+    subscription_data: { metadata: { vendorId } },
+    line_items: priceId
+      ? [{ price: priceId, quantity: 1 }]
+      : [
+          {
+            quantity: 1,
+            price_data: {
+              currency: "usd",
+              unit_amount: PRICE_USD,
+              product_data: { name: "PizzaHub Premium Vendor Subscription" },
+              recurring: { interval: "month" },
+            },
+          },
+        ],
+    success_url: `${CLIENT_URL}/payment-success?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${CLIENT_URL}/payment-cancel`,
+    });
+  } catch (e: any) {
+    return invalid(res, `Stripe checkout failed: ${e.message}`, 502);
+  }
+  res.json({ success: true, url: session.url, sessionId: session.id });
+});
+
+/**
+ * Verified on the server with the Stripe API — the /payment-success page
+ * calls this, but Premium activates only after Stripe confirms payment.
+ * (Independent of webhook timing; webhook remains the primary source.)
+ */
+app.get("/api/stripe/verify-session", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const sessionId = String(req.query.session_id || "");
+  const stripe = getStripe();
+  if (!stripe || !sessionId) return invalid(res, "Missing Stripe session", 400);
+  let session: Stripe.Checkout.Session;
+  try {
+    session = await stripe.checkout.sessions.retrieve(sessionId);
+  } catch (e: any) {
+    return invalid(res, `Stripe verification failed: ${e.message}`, 502);
+  }
+  const owner = session.metadata?.vendorId || session.client_reference_id;
+  if (owner !== String(req.user!._id)) return invalid(res, "Forbidden: session belongs to another vendor", 403);
+  if (session.payment_status !== "paid" && session.status !== "complete") {
+    return invalid(res, "Payment is not completed yet", 400);
+  }
+  await activatePremium(String(req.user!._id), session.id, session.subscription ? String(session.subscription) : undefined, Number(session.amount_total || PRICE_USD), String(session.currency || "usd").toUpperCase());
+  res.json({ success: true, message: "Premium subscription activated", data: { plan: "premium" } });
+});
+
+/* ------------------------------------------------------------------ */
 /* Fallthroughs                                                        */
 /* ------------------------------------------------------------------ */
 app.use("/api", (_req, res) => invalid(res, "API route not found", 404));
