@@ -1,9 +1,10 @@
-// TEMPORARY stub: does the catch-all function load/run at all on Vercel?
+import app from "../src/app";
+
+// TEMPORARY diag: import the app but do not delegate to it.
 export default function handler(req: any, res: any) {
 	res.status(200).json({
 		stub: true,
+		hasApp: typeof app === "function",
 		url: req.url,
-		query: req.query,
-		method: req.method,
 	});
 }
