@@ -518,6 +518,47 @@ app.delete("/api/menu-items/:id", authMiddleware, async (req: AuthRequest, res) 
 });
 
 /* ------------------------------------------------------------------ */
+/* Users                                                               */
+/* ------------------------------------------------------------------ */
+app.get("/api/users/me", authMiddleware, async (req: AuthRequest, res) => {
+  res.json({ success: true, data: publicUser(req.user!) });
+});
+
+app.put("/api/users/me/profile", authMiddleware, async (req: AuthRequest, res) => {
+  const d = await db();
+  const $set: AnyDoc = { updatedAt: new Date() };
+  // Role / plan / blocked are NEVER editable through profile updates.
+  if (typeof req.body.name === "string" && req.body.name.trim()) $set.name = req.body.name.trim();
+  if (req.body.image !== undefined) $set.image = req.body.image || null;
+  if (req.user!.role === "vendor" && typeof req.body.businessName === "string") $set.businessName = req.body.businessName.trim();
+  await d.collection("users").updateOne({ _id: req.user!._id }, { $set });
+  const fresh = await findUserById(String(req.user!._id));
+  res.json({ success: true, message: "Profile updated", data: publicUser(fresh!) });
+});
+
+app.get("/api/users", authMiddleware, requireRole("admin"), async (req, res) => {
+  const d = await db();
+  const filter: AnyDoc = {};
+  const q = String(req.query.search || "").trim();
+  if (q) {
+    const rx = { $regex: escapeRegex(q), $options: "i" };
+    filter.$or = [{ name: rx }, { email: rx }];
+  }
+  if (req.query.role) filter.role = String(req.query.role);
+  const docs = await d.collection("users").find(filter).sort({ createdAt: -1 }).limit(500).toArray();
+  res.json({ success: true, data: docs.map(publicUser) });
+});
+
+app.patch("/api/users/:id/block", authMiddleware, requireRole("admin"), async (req: AuthRequest, res) => {
+  const user = await findUserById(req.params.id);
+  if (!user) return invalid(res, "User not found", 404);
+  if (String(user._id) === String(req.user!._id)) return invalid(res, "You cannot block yourself", 400);
+  const d = await db();
+  await d.collection("users").updateOne({ _id: user._id }, { $set: { isBlocked: Boolean(req.body.isBlocked), updatedAt: new Date() } });
+  res.json({ success: true, message: req.body.isBlocked ? "User blocked" : "User unblocked" });
+});
+
+/* ------------------------------------------------------------------ */
 /* Fallthroughs                                                        */
 /* ------------------------------------------------------------------ */
 app.use("/api", (_req, res) => invalid(res, "API route not found", 404));
