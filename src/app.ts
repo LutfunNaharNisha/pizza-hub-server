@@ -488,7 +488,7 @@ async function downgradeBySubscriptionId(subscriptionId: string) {
 /* ------------------------------------------------------------------ */
 /* Health / root                                                       */
 /* ------------------------------------------------------------------ */
-const BUILD_VERSION = "2.2.4-diag";
+const BUILD_VERSION = "2.2.5-diag";
 const envPresence = () => ({
 	mongoUriSet: Boolean(process.env.MONGODB_URI),
 	jwtSecretSet: Boolean(process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET),
@@ -507,6 +507,12 @@ app.get("/", (_req, res) =>
 // TEMPORARY diagnostics: each endpoint performs exactly ONE step and
 // responds, so the first one that dies pinpoints the crash. Remove after.
 const diagOpts = { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 };
+app.get("/diag0", (_req, res) => {
+	res.json({ ok: true, pure: true });
+});
+app.get("/diag00", (_req, res) => {
+	res.json({ ok: true, envSet: Boolean(process.env.MONGODB_URI) });
+});
 app.get("/diag1", (_req, res) => {
 	res.json({ step: "diag1-no-prefix", url: _req.url, originalUrl: _req.originalUrl });
 });
