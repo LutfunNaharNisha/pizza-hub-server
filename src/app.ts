@@ -488,7 +488,7 @@ async function downgradeBySubscriptionId(subscriptionId: string) {
 /* ------------------------------------------------------------------ */
 /* Health / root                                                       */
 /* ------------------------------------------------------------------ */
-const BUILD_VERSION = "2.2.2-diag";
+const BUILD_VERSION = "2.2.3-diag";
 const envPresence = () => ({
 	mongoUriSet: Boolean(process.env.MONGODB_URI),
 	jwtSecretSet: Boolean(process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET),
@@ -504,49 +504,54 @@ app.get("/", (_req, res) =>
 		env: envPresence(),
 	}),
 );
-// TEMPORARY diagnostic: streams progress so we can see exactly which step
-// kills the serverless function on Vercel. Remove after diagnosis.
-app.get("/api/diag", async (_req, res) => {
-	res.setHeader("content-type", "text/plain");
-	const step = (s: string) => {
-		res.write(s + "\n");
-	};
+// TEMPORARY diagnostics: each endpoint performs exactly ONE step and
+// responds, so the first one that dies pinpoints the crash. Remove after.
+const diagOpts = { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 };
+app.get("/api/diag1", (_req, res) => {
 	const uri = process.env.MONGODB_URI || "";
-	step("1 handler entered");
-	step("2 uri scheme=" + (uri.startsWith("mongodb+srv") ? "srv" : uri.startsWith("mongodb") ? "standard" : "MISSING/OTHER") + " len=" + uri.length);
-	let client: MongoClient;
+	res.json({
+		step: 1,
+		scheme: uri.startsWith("mongodb+srv") ? "srv" : uri.startsWith("mongodb") ? "standard" : "other",
+		len: uri.length,
+		dbName: process.env.DB_NAME || null,
+	});
+});
+app.get("/api/diag2", (_req, res) => {
 	try {
-		client = new MongoClient(uri, {
-			serverSelectionTimeoutMS: 5000,
-			connectTimeoutMS: 5000,
-		});
+		const client = new MongoClient(process.env.MONGODB_URI || "", diagOpts);
+		res.json({ step: 2, constructed: true, hasDb: Boolean(client) });
 	} catch (e: any) {
-		step("3 constructor threw: " + e.message);
-		res.end("done");
-		return;
+		res.status(503).json({ step: 2, constructed: false, error: e.message });
 	}
-	step("3 client constructed");
+});
+app.get("/api/diag3", async (_req, res) => {
+	const client = new MongoClient(process.env.MONGODB_URI || "", diagOpts);
 	try {
 		await Promise.race([
 			client.connect(),
 			new Promise((_, reject) => setTimeout(() => reject(new Error("connect timed out 6s")), 6000)),
 		]);
-		step("4 connected");
+		res.json({ step: 3, connected: true });
 	} catch (e: any) {
-		step("4 connect failed: " + e.message);
-		res.end("done");
-		return;
+		res.status(503).json({ step: 3, connected: false, error: e.message });
+	} finally {
+		await client.close().catch(() => {});
 	}
+});
+app.get("/api/diag4", async (_req, res) => {
+	const client = new MongoClient(process.env.MONGODB_URI || "", diagOpts);
 	try {
-		await Promise.race([
-			client.db(process.env.DB_NAME || undefined).collection("menuItems").countDocuments(),
-			new Promise((_, reject) => setTimeout(() => reject(new Error("count timed out 6s")), 6000)),
-		]).then((n) => step("5 count=" + n));
+		await client.connect();
+		const n = await client
+			.db(process.env.DB_NAME || undefined)
+			.collection("menuItems")
+			.countDocuments();
+		res.json({ step: 4, count: n });
 	} catch (e: any) {
-		step("5 query failed: " + e.message);
+		res.status(503).json({ step: 4, error: e.message });
+	} finally {
+		await client.close().catch(() => {});
 	}
-	await client.close().catch(() => {});
-	res.end("done");
 });
 
 app.get("/api/health", async (_req, res) => {
