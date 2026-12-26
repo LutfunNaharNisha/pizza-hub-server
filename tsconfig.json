@@ -1,8 +1,8 @@
 {
 	"compilerOptions": {
 		"target": "ES2022",
-		"module": "NodeNext",
-		"moduleResolution": "NodeNext",
+		"module": "commonjs",
+		"moduleResolution": "node",
 		"lib": ["ES2022"],
 		"outDir": "dist",
 		"rootDir": ".",
@@ -12,6 +12,6 @@
 		"forceConsistentCasingInFileNames": true,
 		"resolveJsonModule": true
 	},
-	"include": ["src/**/*.ts"],
-	"exclude": ["node_modules", "dist", "api"]
+	"include": ["src/**/*.ts", "api/**/*.ts"],
+	"exclude": ["node_modules", "dist"]
 }

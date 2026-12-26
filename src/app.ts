@@ -464,21 +464,45 @@ async function downgradeBySubscriptionId(subscriptionId: string) {
 /* ------------------------------------------------------------------ */
 /* Health / root                                                       */
 /* ------------------------------------------------------------------ */
+const BUILD_VERSION = "2.2.0";
+const envPresence = () => ({
+	mongoUriSet: Boolean(process.env.MONGODB_URI),
+	jwtSecretSet: Boolean(process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET),
+	betterAuthUrlSet: Boolean(process.env.BETTER_AUTH_URL),
+	clientUrlSet: Boolean(process.env.CLIENT_URL),
+	stripeKeySet: Boolean(process.env.STRIPE_SECRET_KEY),
+});
 app.get("/", (_req, res) =>
-	res.json({ success: true, message: "PizzaHub API is running" }),
+	res.json({
+		success: true,
+		message: "PizzaHub API is running",
+		version: BUILD_VERSION,
+		env: envPresence(),
+	}),
 );
 app.get("/api/health", async (_req, res) => {
 	try {
-		await db();
+		// Hard 4s cap: always answer JSON well inside the function timeout,
+		// even if the Mongo driver stalls on DNS/connect.
+		await Promise.race([
+			db(),
+			new Promise((_, reject) =>
+				setTimeout(() => reject(new Error("Database connection timed out after 4s")), 4000),
+			),
+		]);
 		res.json({
 			success: true,
 			message: "PizzaHub API is healthy",
 			db: "connected",
+			version: BUILD_VERSION,
+			env: envPresence(),
 		});
 	} catch (e: any) {
 		res.status(503).json({
 			success: false,
 			message: `Database unavailable: ${e.message}`,
+			version: BUILD_VERSION,
+			env: envPresence(),
 		});
 	}
 });
@@ -527,28 +551,40 @@ async function listPublicItems(req: Request): Promise<AnyDoc[]> {
 }
 
 app.get("/api/menu-items/meta", async (_req, res) => {
-	const d = await db();
-	const locations: string[] = await d
-		.collection("menuItems")
-		.distinct("location", publicItemFilter)
-		.then((xs: string[]) => xs.filter(Boolean));
-	res.json({ success: true, categories: [...CATEGORIES], locations });
+	try {
+		const d = await db();
+		const locations: string[] = await d
+			.collection("menuItems")
+			.distinct("location", publicItemFilter)
+			.then((xs: string[]) => xs.filter(Boolean));
+		res.json({ success: true, categories: [...CATEGORIES], locations });
+	} catch (e: any) {
+		res.status(503).json({ success: false, message: `Database unavailable: ${e.message}` });
+	}
 });
 
 app.get("/api/menu-items/featured", async (req, res) => {
-	const items = await listPublicItems({
-		...req,
-		query: { ...req.query, featured: "1" },
-	} as any);
-	res.json({
-		success: true,
-		data: items.slice(0, Number(req.query.limit || 6)),
-	});
+	try {
+		const items = await listPublicItems({
+			...req,
+			query: { ...req.query, featured: "1" },
+		} as any);
+		res.json({
+			success: true,
+			data: items.slice(0, Number(req.query.limit || 6)),
+		});
+	} catch (e: any) {
+		res.status(503).json({ success: false, message: `Database unavailable: ${e.message}` });
+	}
 });
 
 app.get("/api/menu-items", async (req, res) => {
-	const items = await listPublicItems(req);
-	res.json({ success: true, data: items });
+	try {
+		const items = await listPublicItems(req);
+		res.json({ success: true, data: items });
+	} catch (e: any) {
+		res.status(503).json({ success: false, message: `Database unavailable: ${e.message}` });
+	}
 });
 
 app.get(
