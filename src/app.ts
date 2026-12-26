@@ -331,6 +331,193 @@ app.get("/api/health", async (_req, res) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Menu items                                                          */
+/* ------------------------------------------------------------------ */
+const publicItemFilter: AnyDoc = { status: "approved", isActive: { $ne: false } };
+
+async function listPublicItems(req: Request): Promise<AnyDoc[]> {
+  const d = await db();
+  const q = String(req.query.search || req.query.q || "").trim();
+  const category = String(req.query.category || "").trim();
+  const location = String(req.query.location || "").trim();
+  const filter: AnyDoc = { ...publicItemFilter };
+  if (q) filter.itemName = { $regex: escapeRegex(q), $options: "i" };
+  if (category && category !== "All") filter.category = category;
+  if (location) filter.location = { $regex: escapeRegex(location), $options: "i" };
+  const sort = String(req.query.sort || "");
+  const docs = await d.collection("menuItems").find(filter).sort({ createdAt: -1 }).limit(200).toArray();
+  const vendors = await vendorMap([...new Set(docs.map((x) => String(x.vendorId)))]);
+  let items = docs.map((x) => serializeItem(x, vendors));
+  // Premium vendors first for featured, then requested price sorting.
+  items.sort((a, b) => {
+    const pa = a.vendor?.subscriptionPlan === "premium" ? 0 : 1;
+    const pb = b.vendor?.subscriptionPlan === "premium" ? 0 : 1;
+    if (req.query.featured && pa !== pb) return pa - pb;
+    return 0;
+  });
+  if (sort === "price-asc") items.sort((a, b) => a.price - b.price);
+  if (sort === "price-desc") items.sort((a, b) => b.price - a.price);
+  const limit = Number(req.query.limit || 0);
+  if (limit > 0) items = items.slice(0, limit);
+  return items;
+}
+
+app.get("/api/menu-items/meta", async (_req, res) => {
+  const d = await db();
+  const locations: string[] = await d
+    .collection("menuItems")
+    .distinct("location", publicItemFilter)
+    .then((xs: string[]) => xs.filter(Boolean));
+  res.json({ success: true, categories: [...CATEGORIES], locations });
+});
+
+app.get("/api/menu-items/featured", async (req, res) => {
+  const items = await listPublicItems({ ...req, query: { ...req.query, featured: "1" } } as any);
+  res.json({ success: true, data: items.slice(0, Number(req.query.limit || 6)) });
+});
+
+app.get("/api/menu-items", async (req, res) => {
+  const items = await listPublicItems(req);
+  res.json({ success: true, data: items });
+});
+
+app.get("/api/menu-items/mine", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const d = await db();
+  const docs = await d.collection("menuItems").find({ vendorId: String(req.user!._id) }).sort({ createdAt: -1 }).toArray();
+  const vendors = await vendorMap([String(req.user!._id)]);
+  res.json({ success: true, data: docs.map((x) => serializeItem(x, vendors)) });
+});
+
+app.get("/api/menu-items/:id", async (req: AuthRequest, res) => {
+  if (!isId(req.params.id)) return invalid(res, "Invalid menu item id", 404);
+  const d = await db();
+  const doc = await d.collection("menuItems").findOne({ _id: oid(req.params.id) });
+  if (!doc) return invalid(res, "Menu item not found", 404);
+  const isPublic = doc.status === "approved" && doc.isActive !== false;
+  if (!isPublic) {
+    // Only the owning vendor / an admin may view non-public items.
+    const header = req.headers.authorization || "";
+    let allowed = false;
+    if (header.startsWith("Bearer ")) {
+      try {
+        const payload = await verifyToken(header.slice(7));
+        const uid = String(payload.sub || payload.id || "");
+        const u = uid ? await findUserById(uid) : null;
+        if (u && !u.isBlocked && (u.role === "admin" || String(u._id) === String(doc.vendorId))) allowed = true;
+      } catch { /* not allowed */ }
+    }
+    if (!allowed) return invalid(res, "Menu item not found", 404);
+  }
+  const vendors = await vendorMap([String(doc.vendorId)]);
+  res.json({ success: true, data: serializeItem(doc, vendors) });
+});
+
+function validateItemBody(body: AnyDoc): string | null {
+  if (!body.itemName?.trim()) return "Item name is required";
+  if (!body.category || !CATEGORIES.includes(body.category)) return "Please choose a valid category";
+  if (!body.description?.trim()) return "Description is required";
+  if (!(Number(body.price) > 0)) return "A valid price is required";
+  if (!body.location?.trim()) return "Location is required";
+  return null;
+}
+
+app.post("/api/menu-items", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const err = validateItemBody(req.body);
+  if (err) return invalid(res, err);
+  const images: string[] = (Array.isArray(req.body.images) ? req.body.images : req.body.image ? [req.body.image] : []).filter(Boolean);
+  if (!images.length) return invalid(res, "Item image is required");
+  const plan = effectivePlan(req.user!);
+  const d = await db();
+  if (plan === "free") {
+    const active = await d.collection("menuItems").countDocuments({
+      vendorId: String(req.user!._id),
+      status: { $in: ["pending", "approved"] },
+      isActive: { $ne: false },
+    });
+    if (active >= FREE_ACTIVE_LIMIT) {
+      return invalid(res, `Free plan allows at most ${FREE_ACTIVE_LIMIT} active items. Upgrade to Premium for unlimited items.`, 403);
+    }
+  }
+  const doc: AnyDoc = {
+    vendorId: String(req.user!._id),
+    itemName: req.body.itemName.trim(),
+    category: req.body.category,
+    description: req.body.description.trim(),
+    price: Number(req.body.price),
+    location: req.body.location.trim(),
+    images,
+    status: "pending",
+    isActive: req.body.isActive !== false,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const inserted = await d.collection("menuItems").insertOne(doc);
+  const vendors = await vendorMap([String(req.user!._id)]);
+  res.status(201).json({ success: true, message: "Menu item submitted for review", data: serializeItem({ ...doc, _id: inserted.insertedId }, vendors) });
+});
+
+app.put("/api/menu-items/:id", authMiddleware, async (req: AuthRequest, res) => {
+  if (!isId(req.params.id)) return invalid(res, "Invalid menu item id", 404);
+  const d = await db();
+  const doc = await d.collection("menuItems").findOne({ _id: oid(req.params.id) });
+  if (!doc) return invalid(res, "Menu item not found", 404);
+  const isAdmin = req.user!.role === "admin";
+  if (!isAdmin && String(doc.vendorId) !== String(req.user!._id)) return invalid(res, "Forbidden: not your item", 403);
+  const err = validateItemBody({ ...doc, ...req.body });
+  if (err) return invalid(res, err);
+  const images: string[] = (Array.isArray(req.body.images) ? req.body.images : req.body.image ? [req.body.image] : doc.images || []).filter(Boolean);
+  await d.collection("menuItems").updateOne(
+    { _id: doc._id },
+    {
+      $set: {
+        itemName: req.body.itemName?.trim() ?? doc.itemName,
+        category: req.body.category ?? doc.category,
+        description: req.body.description?.trim() ?? doc.description,
+        price: Number(req.body.price ?? doc.price),
+        location: req.body.location?.trim() ?? doc.location,
+        images,
+        isActive: req.body.isActive !== undefined ? Boolean(req.body.isActive) : doc.isActive !== false,
+        updatedAt: new Date(),
+      },
+    }
+  );
+  const fresh = await d.collection("menuItems").findOne({ _id: doc._id });
+  const vendors = await vendorMap([String(fresh!.vendorId)]);
+  res.json({ success: true, message: "Menu item updated", data: serializeItem(fresh!, vendors) });
+});
+
+app.patch("/api/menu-items/:id/status", authMiddleware, async (req: AuthRequest, res) => {
+  // Vendor availability toggle (isActive) or admin moderation (status)
+  if (!isId(req.params.id)) return invalid(res, "Invalid menu item id", 404);
+  const d = await db();
+  const doc = await d.collection("menuItems").findOne({ _id: oid(req.params.id) });
+  if (!doc) return invalid(res, "Menu item not found", 404);
+  const isAdmin = req.user!.role === "admin";
+  if (!isAdmin && String(doc.vendorId) !== String(req.user!._id)) return invalid(res, "Forbidden: not your item", 403);
+  const $set: AnyDoc = { updatedAt: new Date() };
+  if (isAdmin && req.body.status) {
+    if (!["pending", "approved", "rejected", "inactive"].includes(req.body.status)) return invalid(res, "Invalid status");
+    $set.status = req.body.status;
+    if (req.body.status === "inactive") $set.isActive = false;
+    if (req.body.status === "approved") $set.isActive = true;
+  }
+  if (req.body.isActive !== undefined) $set.isActive = Boolean(req.body.isActive);
+  if (!isAdmin && req.body.status) return invalid(res, "Only admins can change approval status", 403);
+  await d.collection("menuItems").updateOne({ _id: doc._id }, { $set });
+  res.json({ success: true, message: "Menu item status updated" });
+});
+
+app.delete("/api/menu-items/:id", authMiddleware, async (req: AuthRequest, res) => {
+  if (!isId(req.params.id)) return invalid(res, "Invalid menu item id", 404);
+  const d = await db();
+  const doc = await d.collection("menuItems").findOne({ _id: oid(req.params.id) });
+  if (!doc) return invalid(res, "Menu item not found", 404);
+  if (req.user!.role !== "admin" && String(doc.vendorId) !== String(req.user!._id)) return invalid(res, "Forbidden: not your item", 403);
+  await d.collection("menuItems").deleteOne({ _id: doc._id });
+  res.json({ success: true, message: "Menu item deleted" });
+});
+
+/* ------------------------------------------------------------------ */
 /* Fallthroughs                                                        */
 /* ------------------------------------------------------------------ */
 app.use("/api", (_req, res) => invalid(res, "API route not found", 404));
