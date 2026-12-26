@@ -559,6 +559,91 @@ app.patch("/api/users/:id/block", authMiddleware, requireRole("admin"), async (r
 });
 
 /* ------------------------------------------------------------------ */
+/* Orders                                                              */
+/* ------------------------------------------------------------------ */
+app.post("/api/orders", authMiddleware, requireRole("customer", "vendor"), async (req: AuthRequest, res) => {
+  const { itemId, deliveryDate, deliveryAddress, message } = req.body;
+  if (!itemId || !isId(String(itemId))) return invalid(res, "Invalid menu item");
+  if (!deliveryDate) return invalid(res, "Delivery date is required");
+  if (!String(deliveryAddress || "").trim()) return invalid(res, "Delivery address is required");
+  const d = await db();
+  const item = await d.collection("menuItems").findOne({ _id: oid(String(itemId)) });
+  if (!item || item.status !== "approved" || item.isActive === false) return invalid(res, "This item is not available to order", 400);
+  if (String(item.vendorId) === String(req.user!._id)) return invalid(res, "You cannot order your own item", 403);
+  const dup = await d.collection("orders").findOne({
+    customerId: String(req.user!._id),
+    itemId: String(item._id),
+    deliveryDate: String(deliveryDate),
+    status: { $in: ["pending", "accepted"] },
+  });
+  if (dup) return invalid(res, "You already have an active order for this item on this date", 409);
+  const doc: AnyDoc = {
+    itemId: String(item._id),
+    vendorId: String(item.vendorId),
+    customerId: String(req.user!._id),
+    deliveryDate: String(deliveryDate),
+    deliveryAddress: String(deliveryAddress).trim(),
+    message: String(message || ""),
+    status: "pending",
+    createdAt: new Date(),
+  };
+  const inserted = await d.collection("orders").insertOne(doc);
+  res.status(201).json({ success: true, message: "Order placed successfully", data: await serializeOrder({ ...doc, _id: inserted.insertedId }) });
+});
+
+app.get("/api/orders/mine", authMiddleware, async (req: AuthRequest, res) => {
+  const d = await db();
+  const docs = await d.collection("orders").find({ customerId: String(req.user!._id) }).sort({ createdAt: -1 }).toArray();
+  res.json({ success: true, data: await Promise.all(docs.map(serializeOrder)) });
+});
+
+app.get("/api/orders/vendor", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const d = await db();
+  const docs = await d.collection("orders").find({ vendorId: String(req.user!._id) }).sort({ createdAt: -1 }).toArray();
+  res.json({ success: true, data: await Promise.all(docs.map(serializeOrder)) });
+});
+
+async function loadOrderFor(req: AuthRequest, res: Response): Promise<AnyDoc | null> {
+  if (!isId(req.params.id)) { invalid(res, "Invalid order id", 404); return null; }
+  const d = await db();
+  const doc = await d.collection("orders").findOne({ _id: oid(req.params.id) });
+  if (!doc) { invalid(res, "Order not found", 404); return null; }
+  const uid = String(req.user!._id);
+  const involved = req.user!.role === "admin" || String(doc.customerId) === uid || String(doc.vendorId) === uid;
+  if (!involved) { invalid(res, "Forbidden: not your order", 403); return null; }
+  return doc;
+}
+
+app.get("/api/orders/:id", authMiddleware, async (req: AuthRequest, res) => {
+  const doc = await loadOrderFor(req, res);
+  if (!doc) return;
+  res.json({ success: true, data: await serializeOrder(doc) });
+});
+
+app.patch("/api/orders/:id/cancel", authMiddleware, async (req: AuthRequest, res) => {
+  const doc = await loadOrderFor(req, res);
+  if (!doc) return;
+  if (String(doc.customerId) !== String(req.user!._id)) return invalid(res, "Only the customer can cancel this order", 403);
+  if (doc.status !== "pending") return invalid(res, `Only pending orders can be cancelled (current: ${doc.status})`);
+  const d = await db();
+  await d.collection("orders").updateOne({ _id: doc._id }, { $set: { status: "cancelled", updatedAt: new Date() } });
+  res.json({ success: true, message: "Order cancelled", data: await serializeOrder({ ...doc, status: "cancelled" }) });
+});
+
+app.patch("/api/orders/:id/vendor-action", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const doc = await loadOrderFor(req, res);
+  if (!doc) return;
+  if (String(doc.vendorId) !== String(req.user!._id)) return invalid(res, "Forbidden: not your order", 403);
+  const action = String(req.body.action || "");
+  if (!["accept", "reject"].includes(action)) return invalid(res, "Action must be 'accept' or 'reject'");
+  if (doc.status !== "pending") return invalid(res, `This order was already ${doc.status} and cannot be changed`);
+  const status = action === "accept" ? "accepted" : "rejected";
+  const d = await db();
+  await d.collection("orders").updateOne({ _id: doc._id }, { $set: { status, updatedAt: new Date() } });
+  res.json({ success: true, message: `Order ${status}`, data: await serializeOrder({ ...doc, status }) });
+});
+
+/* ------------------------------------------------------------------ */
 /* Fallthroughs                                                        */
 /* ------------------------------------------------------------------ */
 app.use("/api", (_req, res) => invalid(res, "API route not found", 404));
