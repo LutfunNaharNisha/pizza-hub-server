@@ -644,6 +644,130 @@ app.patch("/api/orders/:id/vendor-action", authMiddleware, requireRole("vendor")
 });
 
 /* ------------------------------------------------------------------ */
+/* Admin                                                               */
+/* ------------------------------------------------------------------ */
+app.get("/api/admin/menu-items", authMiddleware, requireRole("admin"), async (req, res) => {
+  const d = await db();
+  const filter: AnyDoc = {};
+  const q = String(req.query.search || "").trim();
+  if (q) filter.itemName = { $regex: escapeRegex(q), $options: "i" };
+  if (req.query.status) filter.status = String(req.query.status);
+  if (req.query.category) filter.category = String(req.query.category);
+  const docs = await d.collection("menuItems").find(filter).sort({ createdAt: -1 }).limit(500).toArray();
+  const vendors = await vendorMap([...new Set(docs.map((x) => String(x.vendorId)))]);
+  res.json({ success: true, data: docs.map((x) => serializeItem(x, vendors)) });
+});
+
+app.get("/api/admin/transactions", authMiddleware, requireRole("admin"), async (_req, res) => {
+  const d = await db();
+  const docs = await d.collection("transactions").find({}).sort({ createdAt: -1 }).limit(500).toArray();
+  const vendors = await vendorMap([...new Set(docs.map((x) => String(x.vendorId)))]);
+  res.json({
+    success: true,
+    data: docs.map((t) => {
+      const v = vendors.get(String(t.vendorId));
+      return {
+        ...t,
+        id: String(t._id),
+        _id: undefined,
+        createdAt: t.createdAt,
+        vendor: v ? { id: String(v._id), name: v.name, businessName: v.businessName || v.name, email: v.email } : null,
+      };
+    }),
+  });
+});
+
+app.get("/api/transactions/mine", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const d = await db();
+  const docs = await d.collection("transactions").find({ vendorId: String(req.user!._id) }).sort({ createdAt: -1 }).toArray();
+  res.json({ success: true, data: docs.map((t) => ({ ...t, id: String(t._id), _id: undefined })) });
+});
+
+/* ------------------------------------------------------------------ */
+/* Dashboard stats                                                     */
+/* ------------------------------------------------------------------ */
+function last7Days(docs: AnyDoc[]): { date: string; count: number }[] {
+  const days: { date: string; count: number }[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    const t0 = d.getTime();
+    const count = docs.filter((x) => {
+      const t = new Date(x.createdAt).getTime();
+      return t >= t0 && t < t0 + 86400000;
+    }).length;
+    days.push({ date: key.slice(5), count });
+  }
+  return days;
+}
+
+app.get("/api/stats/vendor", authMiddleware, requireRole("vendor"), async (req: AuthRequest, res) => {
+  const d = await db();
+  const uid = String(req.user!._id);
+  const [items, orders] = await Promise.all([
+    d.collection("menuItems").find({ vendorId: uid }).toArray(),
+    d.collection("orders").find({ vendorId: uid }).toArray(),
+  ]);
+  const byCategory = CATEGORIES.map((c) => ({ name: c, count: items.filter((i) => i.category === c).length }));
+  res.json({
+    success: true,
+    data: {
+      totalItems: items.length,
+      activeItems: items.filter((i) => i.status === "approved" && i.isActive !== false).length,
+      pendingItems: items.filter((i) => i.status === "pending").length,
+      pendingOrders: orders.filter((o) => o.status === "pending").length,
+      acceptedOrders: orders.filter((o) => o.status === "accepted").length,
+      rejectedOrders: orders.filter((o) => o.status === "rejected").length,
+      subscriptionPlan: effectivePlan(req.user!),
+      subscriptionExpiresAt: req.user!.subscriptionExpiresAt || null,
+      last7Days: last7Days(orders),
+      byCategory,
+    },
+  });
+});
+
+app.get("/api/stats/customer", authMiddleware, async (req: AuthRequest, res) => {
+  const d = await db();
+  const orders = await d.collection("orders").find({ customerId: String(req.user!._id) }).toArray();
+  res.json({
+    success: true,
+    data: {
+      total: orders.length,
+      pending: orders.filter((o) => o.status === "pending").length,
+      accepted: orders.filter((o) => o.status === "accepted").length,
+      rejected: orders.filter((o) => o.status === "rejected").length,
+      cancelled: orders.filter((o) => o.status === "cancelled").length,
+      last7Days: last7Days(orders),
+    },
+  });
+});
+
+app.get("/api/stats/admin", authMiddleware, requireRole("admin"), async (_req, res) => {
+  const d = await db();
+  const [users, items, txs] = await Promise.all([
+    d.collection("users").find({}).toArray(),
+    d.collection("menuItems").find({}).toArray(),
+    d.collection("transactions").find({}).toArray(),
+  ]);
+  res.json({
+    success: true,
+    data: {
+      totalUsers: users.length,
+      totalVendors: users.filter((u) => u.role === "vendor").length,
+      totalCustomers: users.filter((u) => u.role === "customer").length,
+      totalItems: items.length,
+      pendingItems: items.filter((i) => i.status === "pending").length,
+      approvedItems: items.filter((i) => i.status === "approved").length,
+      totalTransactions: txs.length,
+      revenue: txs.filter((t) => t.status === "completed").reduce((s, t) => s + Number(t.amount || 0), 0),
+      last7Days: last7Days(users),
+    },
+  });
+});
+
+/* ------------------------------------------------------------------ */
 /* Fallthroughs                                                        */
 /* ------------------------------------------------------------------ */
 app.use("/api", (_req, res) => invalid(res, "API route not found", 404));
