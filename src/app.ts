@@ -488,7 +488,7 @@ async function downgradeBySubscriptionId(subscriptionId: string) {
 /* ------------------------------------------------------------------ */
 /* Health / root                                                       */
 /* ------------------------------------------------------------------ */
-const BUILD_VERSION = "2.2.1";
+const BUILD_VERSION = "2.2.2-diag";
 const envPresence = () => ({
 	mongoUriSet: Boolean(process.env.MONGODB_URI),
 	jwtSecretSet: Boolean(process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET),
@@ -504,6 +504,51 @@ app.get("/", (_req, res) =>
 		env: envPresence(),
 	}),
 );
+// TEMPORARY diagnostic: streams progress so we can see exactly which step
+// kills the serverless function on Vercel. Remove after diagnosis.
+app.get("/api/diag", async (_req, res) => {
+	res.setHeader("content-type", "text/plain");
+	const step = (s: string) => {
+		res.write(s + "\n");
+	};
+	const uri = process.env.MONGODB_URI || "";
+	step("1 handler entered");
+	step("2 uri scheme=" + (uri.startsWith("mongodb+srv") ? "srv" : uri.startsWith("mongodb") ? "standard" : "MISSING/OTHER") + " len=" + uri.length);
+	let client: MongoClient;
+	try {
+		client = new MongoClient(uri, {
+			serverSelectionTimeoutMS: 5000,
+			connectTimeoutMS: 5000,
+		});
+	} catch (e: any) {
+		step("3 constructor threw: " + e.message);
+		res.end("done");
+		return;
+	}
+	step("3 client constructed");
+	try {
+		await Promise.race([
+			client.connect(),
+			new Promise((_, reject) => setTimeout(() => reject(new Error("connect timed out 6s")), 6000)),
+		]);
+		step("4 connected");
+	} catch (e: any) {
+		step("4 connect failed: " + e.message);
+		res.end("done");
+		return;
+	}
+	try {
+		await Promise.race([
+			client.db(process.env.DB_NAME || undefined).collection("menuItems").countDocuments(),
+			new Promise((_, reject) => setTimeout(() => reject(new Error("count timed out 6s")), 6000)),
+		]).then((n) => step("5 count=" + n));
+	} catch (e: any) {
+		step("5 query failed: " + e.message);
+	}
+	await client.close().catch(() => {});
+	res.end("done");
+});
+
 app.get("/api/health", async (_req, res) => {
 	try {
 		// Hard 4s cap: always answer JSON well inside the function timeout,
