@@ -87,7 +87,7 @@ async function main() {
   }
   const client = new MongoClient(process.env.MONGODB_URI);
   await client.connect();
-  const db = client.db(process.env.DB_NAME || undefined);
+  const db = client.db(process.env.DB_NAME || "pizzahub");
   const usersCol = db.collection("users");
   const accountsCol = db.collection("accounts");
   const itemsCol = db.collection("menuItems");

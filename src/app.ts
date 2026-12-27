@@ -71,7 +71,21 @@ async function db(): Promise<Db> {
 			),
 		),
 	]);
-	return client.db(process.env.DB_NAME || undefined);
+	return client.db(resolveDbName(process.env.MONGODB_URI || "", process.env.DB_NAME));
+}
+
+// Explicit DB_NAME env wins, then the db segment in MONGODB_URI, then the
+// project default "pizzahub" (avoids silently using the driver's "test" db
+// when the URI has no db segment and DB_NAME is unset).
+function resolveDbName(uri: string, explicit?: string): string {
+	if (explicit) return explicit;
+	try {
+		const pathDb = new URL(uri).pathname.replace(/^\//, "");
+		if (pathDb) return decodeURIComponent(pathDb);
+	} catch {
+		// Unencoded password characters can break URL parsing — use default.
+	}
+	return "pizzahub";
 }
 
 /* ------------------------------------------------------------------ */
